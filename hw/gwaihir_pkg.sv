@@ -439,9 +439,9 @@ package gwaihir_pkg;
   } hwpe_acc_e;
   localparam bit UseHWPE = 1'b1;
   localparam bit UseHtileHWPE = 1'b1;
-  // The HWPE datamover (L1 to L1 layout transforms). The cluster DMA transpose replaces it in the
-  // cluster tiles. The H tile keeps it next to Surya.
-  localparam bit UseDatamover = 1'b0;
+  // The HWPE datamover (L1 to L1 layout transforms). It shares the MXCore TCDM port in the cluster
+  // tiles and has its own ports next to Surya in the H tile.
+  localparam bit UseDatamover = 1'b1;
   localparam bit UseHtileDatamover = 1'b1;
   localparam int unsigned ClusterTileSize = ep_addr_size(ClusterX0Y0SamIdx);
 
