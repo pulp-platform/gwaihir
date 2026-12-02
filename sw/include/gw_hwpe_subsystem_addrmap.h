@@ -4,8 +4,8 @@
 //
 // Address map of the HWPE subsystem of a cluster tile, in slots of one window:
 // slot 0 holds the accelerator and slot 1 the control block. A further HWPE
-// takes the next slot, so the control block never moves. The H tile datamover
-// takes slot 2. The frame is the same for MXCore and Surya.
+// takes the next slot, so the control block never moves. The datamover takes
+// slot 2. The frame is the same for MXCore and Surya.
 
 #pragma once
 
@@ -28,5 +28,7 @@
 #define GW_HWPE_CLK_EN_ACC       0x1
 #define GW_HWPE_CLK_EN_DATAMOVER 0x2
 
+// The mux select picks the HWPE whose event reaches the cores. In a cluster tile
+// it also picks the HWPE on the shared TCDM port: switch it only when both are idle.
 #define GW_HWPE_MUX_SEL_ACC       0x0
 #define GW_HWPE_MUX_SEL_DATAMOVER 0x1

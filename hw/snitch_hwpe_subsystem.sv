@@ -25,10 +25,13 @@ module snitch_hwpe_subsystem
   parameter int unsigned NrCores = 8,
   parameter hwpe_acc_e Accelerator = gwaihir_pkg::HwpeMxCore,
   parameter bit UseDatamover = 1'b1,
+  // The datamover shares the accelerator's TCDM port through a static mux that the mux select
+  // drives. Only one of the two HWPEs may access the TCDM at a time.
+  parameter bit ShareTcdmPort = 1'b0,
   // Dependent parameters: do not modify!
   // The datamover moves one superbank of data per beat. Each HWPE takes its own wide TCDM ports
-  // if there is a datamover or if the accelerator is wider than a superbank.
-  localparam bit SplitPorts = UseDatamover || (HwpeDataWidth > SbWidth),
+  // if the datamover does not share the port or if the accelerator is wider than a superbank.
+  localparam bit SplitPorts = (UseDatamover && !ShareTcdmPort) || (HwpeDataWidth > SbWidth),
   // A misaligned datamover port carries one bank word more than its data.
   localparam int unsigned DmaDataWidth = SbWidth + (MisalignedAccesses ?
       datamover_pkg::ElemsPerWord * datamover_pkg::ElemWidth : 0),
@@ -92,6 +95,11 @@ module snitch_hwpe_subsystem
     );
   end
 
+  if (UseDatamover && ShareTcdmPort && (SplitPorts || DmaDataWidth != HwpeDataWidth))
+  begin : gen_shared_port_mismatch
+    $fatal(1, "[snitch_hwpe_subsystem] A shared TCDM port needs HWPEs of one superbank width.");
+  end
+
   // MXCore sizes its HCI ports with the hci defaults and its id filter asserts that
   // the port matches. Surya sizes its ports from the port.
   // verilog_format: off
@@ -128,6 +136,17 @@ module snitch_hwpe_subsystem
     .clk(clk_i)
   );
 
+  hci_core_intf #(
+`ifndef SYNTHESIS
+    .WAIVE_RSP3_ASSERT(1'b1),
+`endif
+    .DW               (DmaDataWidth),
+    .EW               (DEFAULT_EW),
+    .EHW              (DEFAULT_EHW)
+  ) tcdm_dma (
+    .clk(clk_i)
+  );
+
   if (SplitPorts) begin : gen_acc_ports
     konark_tcdm_aligner #(
       .tcdm_req_t         (tcdm_req_t),
@@ -144,25 +163,76 @@ module snitch_hwpe_subsystem
       .tcdm_rsp_aligned_i(tcdm_rsp_i[0+:AccWidePorts])
     );
   end else begin : gen_acc_port
+    hci_core_intf #(
+`ifndef SYNTHESIS
+      .WAIVE_RSP3_ASSERT(1'b1),
+`endif
+      .DW               (HwpeDataWidth),
+      .EW               (DEFAULT_EW),
+      .EHW              (DEFAULT_EHW)
+    ) tcdm_port (
+      .clk(clk_i)
+    );
+
+    if (UseDatamover) begin : gen_static_mux
+      hci_core_intf #(
+`ifndef SYNTHESIS
+        .WAIVE_RSP3_ASSERT(1'b1),
+`endif
+        .DW               (HwpeDataWidth),
+        .EW               (DEFAULT_EW),
+        .EHW              (DEFAULT_EHW)
+      ) tcdm_to_mux[0:NumHwpe-1] (
+        .clk(clk_i)
+      );
+
+      hci_core_assign i_acc_to_mux (
+        .tcdm_target   (tcdm_acc),
+        .tcdm_initiator(tcdm_to_mux[AccPort])
+      );
+
+      hci_core_assign i_dma_to_mux (
+        .tcdm_target   (tcdm_dma),
+        .tcdm_initiator(tcdm_to_mux[DmaPort])
+      );
+
+      hci_core_mux_static #(
+        .NB_CHAN    (NumHwpe),
+        .HCI_SIZE_in(HCISizeTcdm)
+      ) i_static_mux (
+        .clk_i  (clk_i),
+        .rst_ni (rst_ni),
+        .clear_i(1'b0),
+        .sel_i  (mux_sel),
+        .in     (tcdm_to_mux),
+        .out    (tcdm_port)
+      );
+    end else begin : gen_acc_assign
+      hci_core_assign i_acc_assign (
+        .tcdm_target   (tcdm_acc),
+        .tcdm_initiator(tcdm_port)
+      );
+    end
+
     // request channel
-    assign tcdm_req_o[0].q_valid = tcdm_acc.req;
-    assign tcdm_req_o[0].q.addr  = tcdm_acc.add;
-    assign tcdm_req_o[0].q.write = ~tcdm_acc.wen;
-    assign tcdm_req_o[0].q.strb  = tcdm_acc.be;
-    assign tcdm_req_o[0].q.data  = tcdm_acc.data;
+    assign tcdm_req_o[0].q_valid = tcdm_port.req;
+    assign tcdm_req_o[0].q.addr  = tcdm_port.add;
+    assign tcdm_req_o[0].q.write = ~tcdm_port.wen;
+    assign tcdm_req_o[0].q.strb  = tcdm_port.be;
+    assign tcdm_req_o[0].q.data  = tcdm_port.data;
     assign tcdm_req_o[0].q.amo   = lsu_pkg::AMONone;
     assign tcdm_req_o[0].q.user  = '0;
     // response channel
-    assign tcdm_acc.gnt          = tcdm_rsp_i[0].q_ready;
-    assign tcdm_acc.r_valid      = tcdm_rsp_i[0].p_valid;
-    assign tcdm_acc.r_data       = tcdm_rsp_i[0].p.data;
-    assign tcdm_acc.r_opc        = '0;
-    assign tcdm_acc.r_user       = '0;
-    // The accelerators rebuild `r_id` themselves and carry no ECC.
-    assign tcdm_acc.r_id         = tcdm_acc.id;
-    assign tcdm_acc.r_ecc        = '0;
-    assign tcdm_acc.egnt         = '0;
-    assign tcdm_acc.r_evalid     = '0;
+    assign tcdm_port.gnt         = tcdm_rsp_i[0].q_ready;
+    assign tcdm_port.r_valid     = tcdm_rsp_i[0].p_valid;
+    assign tcdm_port.r_data      = tcdm_rsp_i[0].p.data;
+    assign tcdm_port.r_opc       = '0;
+    assign tcdm_port.r_user      = '0;
+    // The HWPEs rebuild `r_id` themselves and carry no ECC.
+    assign tcdm_port.r_id        = tcdm_port.id;
+    assign tcdm_port.r_ecc       = '0;
+    assign tcdm_port.egnt        = '0;
+    assign tcdm_port.r_evalid    = '0;
   end
 
   logic [   SlotWidth-1:0] slot;
@@ -183,7 +253,7 @@ module snitch_hwpe_subsystem
     assign hwpe_sel[DmaPort] = (slot == DmaSlot);
   end
 
-  // The event select can only be set if there is a datamover
+  // The event and shared port select can only be set if there is a datamover
   if (UseDatamover) begin : gen_mux_sel
     `FFL(mux_sel, hwpe_ctrl_req_i.q.data[HwpeSelWidth-1:0],
          ctrl_write && (ctrl_blk_idx == CtrlMuxSel), '0)
@@ -303,17 +373,6 @@ module snitch_hwpe_subsystem
     };
     // verilog_format: on
 
-    hci_core_intf #(
-`ifndef SYNTHESIS
-      .WAIVE_RSP3_ASSERT(1'b1),
-`endif
-      .DW               (DmaDataWidth),
-      .EW               (DEFAULT_EW),
-      .EHW              (DEFAULT_EHW)
-    ) tcdm_dma (
-      .clk(clk_i)
-    );
-
     tc_clk_gating i_datamover_clk_gate (
       .clk_i    (clk_i),
       .en_i     (clk_en[DmaPort]),
@@ -326,7 +385,7 @@ module snitch_hwpe_subsystem
       .Bandwidth         (DmaDataWidth),
       .NumCores          (NrCores),
       .MisalignedAccesses(MisalignedAccesses),
-      // No H tile workload uses the im2col unit.
+      // No Gwaihir workload uses the im2col unit.
       .EnableIm2col      (1'b0),
       .HCI_SIZE_tcdm     (HCISizeDma)
     ) i_datamover_top (
@@ -339,20 +398,22 @@ module snitch_hwpe_subsystem
       .periph     (periph[DmaPort])
     );
 
-    konark_tcdm_aligner #(
-      .tcdm_req_t         (tcdm_req_t),
-      .tcdm_rsp_t         (tcdm_rsp_t),
-      .DATA_WIDTH         (DmaDataWidth),
-      .SB_WIDTH           (SbWidth),
-      .ADDR_WIDTH         (DEFAULT_AW),
-      .MISALIGNED_ACCESSES(MisalignedAccesses)
-    ) i_konark_tcdm_aligner_dma (
-      .clk_i,
-      .rst_ni,
-      .tcdm_misaligned   (tcdm_dma),
-      .tcdm_req_aligned_o(tcdm_req_o[AccWidePorts+:DmaWidePorts]),
-      .tcdm_rsp_aligned_i(tcdm_rsp_i[AccWidePorts+:DmaWidePorts])
-    );
+    if (SplitPorts) begin : gen_dma_ports
+      konark_tcdm_aligner #(
+        .tcdm_req_t         (tcdm_req_t),
+        .tcdm_rsp_t         (tcdm_rsp_t),
+        .DATA_WIDTH         (DmaDataWidth),
+        .SB_WIDTH           (SbWidth),
+        .ADDR_WIDTH         (DEFAULT_AW),
+        .MISALIGNED_ACCESSES(MisalignedAccesses)
+      ) i_konark_tcdm_aligner_dma (
+        .clk_i,
+        .rst_ni,
+        .tcdm_misaligned   (tcdm_dma),
+        .tcdm_req_aligned_o(tcdm_req_o[AccWidePorts+:DmaWidePorts]),
+        .tcdm_rsp_aligned_i(tcdm_rsp_i[AccWidePorts+:DmaWidePorts])
+      );
+    end
   end
 
   // Every access must hit a register: the accelerator slot, the datamover slot (if there is one)

@@ -275,7 +275,8 @@ module cluster_tile
       .CtrlDataWidth(HWPECtrlDataWidth),
       .NrCores      (NrCores),
       .Accelerator  (HwpeMxCore),
-      .UseDatamover (UseDatamover)
+      .UseDatamover (UseDatamover),
+      .ShareTcdmPort(1'b1)
     ) i_snitch_hwpe_subsystem (
       .clk_i          (tile_clk),
       .rst_ni         (tile_rst_n),
