@@ -439,7 +439,7 @@ packages:
     - common_cells
     - common_verification
   snitch_cluster:
-    revision: a35a89468636cf565dfdd9a8f43af2b8995c38e3
+    revision: d867832d1e23050b82952343f113f0c7153fd918
     version: null
     source:
       Git: https://github.com/DiyouS/snitch_cluster.git

@@ -64,7 +64,7 @@ dependencies:
     rev: main
   snitch_cluster:
     git: https://github.com/DiyouS/snitch_cluster.git
-    rev: doublebw-pace
+    rev: diyou/pace-new
   tum_npu:
     path: .deps/tum_npu
   ucie:
