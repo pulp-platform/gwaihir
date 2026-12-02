@@ -4,8 +4,8 @@
 //
 // Address map of the HWPE subsystem of a cluster tile, in slots of one window:
 // slot 0 holds the accelerator and slot 1 the control block. A further HWPE
-// takes the next slot, so the control block never moves. The H tile datamover
-// takes slot 2. The frame is the same for MXCore and Surya.
+// takes the next slot, so the control block never moves. The datamover takes
+// slot 2. The frame is the same for MXCore and Surya.
 
 #pragma once
 
