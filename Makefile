@@ -320,6 +320,7 @@ $(TUM_NPU_DIR):
 $(PLL_DIR):
 	git clone $(PLL_REMOTE) $(PLL_DIR)
 	cd $(PLL_DIR) && git checkout $(PLL_COMMIT)
+	cp $(PLL_DIR)/sw/tests/*.c $(GW_ROOT)/sw/cheshire/tests/
 
 
 update-pd-commit:
