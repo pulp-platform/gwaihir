@@ -203,6 +203,25 @@ $(HTILE_CLUSTER_RDL): $(SN_CLUSTER_RDL) $(HTILE_RDL_PATCH) | $(GW_GEN_HW_DIR)
 	cp $< $@
 	$(HTILE_RDL_PATCH) $@
 
+# The H tile runs the new datamover, the cluster tiles the old one from Bender. morty gives the new
+# one the htile_ prefix. The pickle is checked in; `make htile-dm-pickle` regenerates it.
+HTILE_DM_REV    = 2e7ebf8dccdb0ea895f2d885e2c6e9dd1176337b
+HTILE_DM_DIR    = $(GW_GEN_DIR)/htile_datamover
+HTILE_DM_PICKLE = $(GW_ROOT)/hw/htile/htile_datamover.sv
+HTILE_DM_RTL    = ctrl/regif/datamover_regif_pkg.sv datamover_pkg.sv ctrl/regif/datamover_regif.sv \
+                  datamover_buffer.sv datamover_im2col.sv datamover_im2col_pad.sv datamover_engine.sv \
+                  datamover_streamer.sv ctrl/datamover_ctrl.sv datamover_top.sv
+
+$(HTILE_DM_DIR)/Bender.yml:
+	rm -rf $(HTILE_DM_DIR) && mkdir -p $(HTILE_DM_DIR)
+	git -C $(firstword $(wildcard $(BENDER_ROOT)/git/db/datamover-*/)) archive $(HTILE_DM_REV) Bender.yml rtl sw | tar -x -C $(HTILE_DM_DIR)
+
+# SYNTHESIS drops only assertions, so simulation and synthesis read the same logic.
+.PHONY: htile-dm-pickle
+htile-dm-pickle: $(HTILE_DM_DIR)/Bender.yml
+	morty -p htile_ -D SYNTHESIS -I $(shell $(BENDER) path common_cells)/include \
+		-I $(shell $(BENDER) path hci)/rtl/common -o $(HTILE_DM_PICKLE) $(addprefix $(HTILE_DM_DIR)/rtl/,$(HTILE_DM_RTL))
+
 .PHONY: htile-hw-clean htile-hw-all
 
 htile-hw-all: $(HTILE_CLUSTER_RDL)
