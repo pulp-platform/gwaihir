@@ -123,6 +123,13 @@ TILE_FILE_WAIVERS = {
         ('STARC05-2.1.5.3', r'spatz_vfu\.sv'),
         # don't-care default `rdata_o = 'x` of the VRF read mux, only read when `rvalid_o` is set
         ('NoAssignX-ML', r'spatz_vrf\.sv'),
+        # old datamover: hwpe_ctrl_slave loops over 8 cores on a 4-bit cfg.id (bits 4-7 never set)
+        ('SYNTH_5255', r'/hwpe-ctrl-[0-9a-f]+/rtl/deprecated/hwpe_ctrl_slave\.sv'),
+        ('ErrorAnalyzeBBox', r'/datamover-[0-9a-f]+/rtl/datamover_top\.sv'),
+        # old datamover: reversed interface array slice into the symmetric load/store mux
+        ('W156', r'/datamover-[0-9a-f]+/rtl/datamover_streamer\.sv'),
+        # old datamover: === in a localparam
+        ('W339a', r'/datamover-[0-9a-f]+/rtl/datamover_top\.sv'),
 
     ],
 
