@@ -130,7 +130,7 @@ sources:
   - hw/ucie_tile_left.sv
   - hw/ucie_tile_right.sv
   - hw/cluster_tile.sv
-  - hw/h_tile.sv
+  - hw/htile/h_tile_pickle.sv
   - hw/gwaihir_top.sv
 
   - target: any(simulation, test)
