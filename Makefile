@@ -269,7 +269,7 @@ floo-clean:
 ###################
 
 PD_REMOTE ?= git@iis-git.ee.ethz.ch:gwaihir/gwaihir-pd.git
-PD_COMMIT ?= 9b7955af37a1e617908a5d30004f009d8ebfd1ed
+PD_COMMIT ?= 5fa7ebcf305910793cdcf626c475be0e74947e66
 PD_DIR = $(GW_ROOT)/pd
 
 PCIE_REMOTE ?= git@iis-git.ee.ethz.ch:gwaihir/pcie.git
@@ -289,7 +289,7 @@ TUM_NPU_COMMIT ?= 0b3e5df7e21bcf7bfee162cd88c38ab09e30477d
 TUM_NPU_DIR = $(GW_ROOT)/.deps/tum_npu
 
 PLL_REMOTE ?= git@iis-git.ee.ethz.ch:gwaihir/pll.git
-PLL_COMMIT ?= 5916e2a8af840d83c5648333c9fdbc0a54e3d245
+PLL_COMMIT ?= 3204a86a6f7b6675af9d67626ade1857c8913215
 PLL_DIR = $(GW_ROOT)/.deps/pll
 
 .PHONY: init-pd clean-pd update-pd-commit
