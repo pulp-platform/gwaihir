@@ -235,7 +235,7 @@ floo-clean:
 ###################
 
 PD_REMOTE ?= git@iis-git.ee.ethz.ch:gwaihir/gwaihir-pd.git
-PD_COMMIT ?= 7204d9ebbf93f6eb60ee23b59e6b529a8a9525fb
+PD_COMMIT ?= 9b7955af37a1e617908a5d30004f009d8ebfd1ed
 PD_DIR = $(GW_ROOT)/pd
 
 PCIE_REMOTE ?= git@iis-git.ee.ethz.ch:gwaihir/pcie.git
