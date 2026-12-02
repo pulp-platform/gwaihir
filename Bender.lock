@@ -470,7 +470,7 @@ packages:
     - reqrsp_interface
     - tech_cells_generic
   surya-mx:
-    revision: 922ceb9ab8a84f3bc944d7599c6fe2af2e662a72
+    revision: 92f612253b725e23a1395665e168eaa36e4b2fe4
     version: null
     source:
       Git: git@iis-git.ee.ethz.ch:visual-wakeup/surya-mx.git
