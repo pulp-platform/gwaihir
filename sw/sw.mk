@@ -60,7 +60,7 @@ SN_APPS += $(GW_SNITCH_SW_DIR)/apps/spatz-fgemv
 # Spatz PACE kernels
 SN_APPS += $(GW_SNITCH_SW_DIR)/apps/spatz_pace_loop
 
-SN_TESTS = $(filter-out %/surya_mx.c %/datamover.c,$(wildcard $(GW_SNITCH_SW_DIR)/tests/*.c))
+SN_TESTS = $(filter-out %/surya_mx.c,$(wildcard $(GW_SNITCH_SW_DIR)/tests/*.c))
 
 ############
 ## H tile ##
@@ -85,6 +85,10 @@ SN_TESTS_RISCV_CFLAGS   += -DDATAMOVER_BANDWIDTH=576 -DDATAMOVER_MISALIGNED_ACCE
 SN_TESTS_INCDIRS += $(shell $(BENDER) path surya-mx)/sw
 SN_TESTS_INCDIRS += $(shell $(BENDER) path datamover)/sw
 SN_TESTS_INCDIRS += $(GW_SNITCH_SW_DIR)/tests/data/surya_mx
+else
+# The cluster tile datamover shares the 512-bit MXCore port: no misaligned accesses, no im2col.
+SN_TESTS_RISCV_CFLAGS   += -DDATAMOVER_BANDWIDTH=512 -DDATAMOVER_MISALIGNED_ACCESSES=0 -DDATAMOVER_ENABLE_IM2COL=0
+SN_TESTS_INCDIRS += $(shell $(BENDER) path datamover)/sw
 endif
 
 $(GW_GEN_SW_DIR)/gw_noc_cfg.h: $(SN_RUNTIME_SRCDIR)/gw_noc_cfg.h.tpl $(FLOO_CFG)

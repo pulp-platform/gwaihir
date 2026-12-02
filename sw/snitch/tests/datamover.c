@@ -2,13 +2,15 @@
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Datamover HWPE on the H tile. The test does these steps:
+// Datamover HWPE of the H tile, or of cluster 0 in the cluster build. The test
+// does these steps:
 //   1. The DM core copies the input and the golden outputs from L2 to the TCDM.
 //   2. Core 0 selects the datamover, enables its clock and starts four chained
 //      jobs on a 64 x 64 byte matrix: an 8-bit transpose, a 16-bit and a 32-bit
 //      transpose of the result, and a copy.
-//   3. Core 0 starts a fifth job: a 1 KiB copy between a source and a destination
-//      that are not 8 B-aligned. Guard bytes around the destination must not change.
+//   3. With misaligned accesses (H tile), core 0 starts a fifth job: a 1 KiB copy
+//      between a source and a destination that are not 8 B-aligned. Guard bytes
+//      around the destination must not change.
 //   4. Core 0 waits until the datamover is idle, clears the event and disables
 //      the clock. It returns the number of wrong 64-bit words and wrong bytes.
 //
@@ -16,13 +18,21 @@
 //   make sn-tests chs-sw-tests
 //   make vsim-run-batch CHS_BINARY=sw/cheshire/tests/simple_htile_offload.spm.elf \
 //     SN_BINARY=sw/snitch/tests/build/htile/datamover.elf PRELMODE=3
+// and on cluster 0:
+//   make vsim-run-batch SN_BINARY=sw/snitch/tests/build/datamover.elf PRELMODE=5
 
 #include <stdint.h>
 
 #include "snrt.h"
 #include "gw_hwpe_subsystem_addrmap.h"
 
+#ifdef GW_HTILE_RUNTIME
+#define DM_CLUSTER_IDX      GW_HTILE_CLUSTER_IDX
 #define GW_HWPE_BASE        GW_HWPE_BASE_ADDR(gw_htile())
+#else
+#define DM_CLUSTER_IDX      0
+#define GW_HWPE_BASE        GW_HWPE_BASE_ADDR(snrt_cluster_alias())
+#endif
 #define DATAMOVER_BASE_ADDR (GW_HWPE_BASE + GW_HWPE_DATAMOVER_OFFS)
 
 #include "datamover_hal.h"
@@ -83,8 +93,7 @@ int main(void) {
 
   snrt_int_clr_mcip();
 
-  // Only the H tile holds the datamover.
-  if (snrt_cluster_idx() != GW_HTILE_CLUSTER_IDX) return 0;
+  if (snrt_cluster_idx() != DM_CLUSTER_IDX) return 0;
 
   if (snrt_is_dm_core()) {
     local_in      = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES, 64);
@@ -114,14 +123,18 @@ int main(void) {
 
     // Volatile stores keep LLVM from a vector fill.
     volatile uint8_t *mis = local_mis;
-    for (uint32_t i = 0; i < MIS_DST_OFFS + MIS_BYTES + MIS_GUARD; i++) mis[i] = MIS_FILL;
+    if (DATAMOVER_MISALIGNED_ACCESSES) {
+      for (uint32_t i = 0; i < MIS_DST_OFFS + MIS_BYTES + MIS_GUARD; i++) mis[i] = MIS_FILL;
+    }
 
     // Each job reads the output of the job before it. The datamover runs the jobs in order.
     datamover_transpose(local_in, local_out, SIZE, SIZE, DATAMOVER_TRANSP_1ELEM);
     datamover_transpose(local_out, local_out2, SIZE / 2, SIZE, DATAMOVER_TRANSP_2ELEM);
     datamover_transpose(local_out2, local_out3bis, SIZE / 4, SIZE, DATAMOVER_TRANSP_4ELEM);
     datamover_copy(local_out3bis, local_out3, SIZE / 4, SIZE);
-    datamover_copy(local_in + MIS_SRC_OFFS, local_mis + MIS_DST_OFFS, MIS_BYTES / SIZE, SIZE);
+    if (DATAMOVER_MISALIGNED_ACCESSES) {
+      datamover_copy(local_in + MIS_SRC_OFFS, local_mis + MIS_DST_OFFS, MIS_BYTES / SIZE, SIZE);
+    }
 
     datamover_wait();
 
@@ -135,6 +148,6 @@ int main(void) {
   int errors = compare_words(local_out, local_gold, IN_BYTES);
   errors += compare_words(local_out2, local_gold2, IN_BYTES / 2);
   errors += compare_words(local_out3, local_gold3, IN_BYTES / 4);
-  errors += compare_misaligned();
+  if (DATAMOVER_MISALIGNED_ACCESSES) errors += compare_misaligned();
   return errors;
 }
