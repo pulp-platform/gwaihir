@@ -232,7 +232,7 @@ HTILE_DM_RTL    = ctrl/regif/datamover_regif_pkg.sv datamover_pkg.sv ctrl/regif/
 
 $(HTILE_DM_DIR)/Bender.yml:
 	rm -rf $(HTILE_DM_DIR) && mkdir -p $(HTILE_DM_DIR)
-	git -C $(firstword $(wildcard $(BENDER_ROOT)/git/db/datamover-*/)) archive $(HTILE_DM_REV) Bender.yml rtl sw | tar -x -C $(HTILE_DM_DIR)
+	git -C $(shell $(BENDER) path datamover) archive $(HTILE_DM_REV) Bender.yml rtl sw | tar -x -C $(HTILE_DM_DIR)
 
 # SYNTHESIS drops only assertions, so simulation and synthesis read the same logic.
 .PHONY: htile-dm-pickle
