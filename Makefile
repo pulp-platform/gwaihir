@@ -337,6 +337,9 @@ clean-pd:
 -include $(PD_DIR)/pd.mk
 -include $(LPDDR_DIR)/lpddr.mk
 
+# pd gives vopt access only to the unpickled fpnew_pace modules.
+VOPT_ARGS_CHIP += +acc+fpnew_pace_fma_multi_htile+fpnew_pace_partition_htile
+
 
 #########################
 # General Phony targets #
