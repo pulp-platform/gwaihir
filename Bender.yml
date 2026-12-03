@@ -31,7 +31,7 @@ dependencies:
     rev: master
   datamover:
     git: https://github.com/pulp-platform/datamover.git
-    rev: 5df9c9bd9e10ad020763c4291c571adf35ef4ae2
+    rev: 2e7ebf8dccdb0ea895f2d885e2c6e9dd1176337b # lkesting/gwaihir
   floo_noc:
     git: https://github.com/pulp-platform/FlooNoC.git
     rev: lleone/floo-nw-cut
