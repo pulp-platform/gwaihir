@@ -33,7 +33,7 @@
         dma_data_width: 512,
         // TODO(fischeti): Check with Thomas
         // 64 for the iDMA transpose, check with Daniel; 24 on the H tile, which has no transpose
-        dma_axi_req_fifo_depth: ${24 if name == "htile" else 64},
+        dma_axi_req_fifo_depth: 24,
         dma_req_fifo_depth: 8,
         // Elaborates the iDMA compute path (DMOPC) in the inst64 frontend, not on the H tile
         dma_enable_compute: false,
