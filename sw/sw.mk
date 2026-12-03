@@ -74,7 +74,7 @@ HTILE_HALS               = $(HTILE_SW_DIR)/surya-mx/sw $(HTILE_SW_DIR)/datamover
 
 $(HTILE_HALS): $(HTILE_SW_DIR)/%/sw:
 	rm -rf $(@D) && mkdir -p $(@D)
-	git -C $(firstword $(wildcard $(BENDER_ROOT)/git/db/$*-*/)) archive $(HTILE_REV_$*) sw | tar -x -C $(@D)
+	git -C $$($(BENDER) path $*) archive $(HTILE_REV_$*) sw | tar -x -C $(@D)
 
 # The H tile has its own cluster config, so a sub-make builds its runtime and tests into `htile/`.
 ifdef GW_HTILE_RUNTIME
