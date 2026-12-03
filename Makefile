@@ -225,7 +225,8 @@ HTILE_BENDER   = bender --suppress W22 -d $(HTILE_SRC_DIR)
 # double-bandwidth VLSU like the lint file lists. Defines propagate across files as in one vlog call,
 # so the include guards keep file-level typedefs unique. SYNTHESIS drops only assertions, tracers
 # and debug signals. The sed adds the line continuation that snitch/typedef.svh misses: without it,
-# instr_rsp_t sits at file scope and clashes with the cluster tiles' copy in Spyglass.
+# instr_rsp_t sits at file scope and clashes with the cluster tiles' copy in Spyglass. The pickle
+# leaves out axi_mcast_xbar_unmuxed_intf, which the axi sources hide from VCS.
 .PHONY: htile-pickle
 htile-pickle:
 	rm -rf $(HTILE_SRC_DIR) && mkdir -p $(HTILE_SRC_DIR)/.bender/git
@@ -240,7 +241,7 @@ htile-pickle:
 		-e '/\/hw\/generated\/snitch_cluster_wrapper_pkg\.sv$$/d' -e '/^$$/d' \
 		-e 's|^\(.*/\)spatz_vlsu\.sv$$|&\n\1spatz_doublebw_vlsu.sv|' > $(HTILE_SRC_DIR)/h_tile.f
 	$(MORTY) --propagate_defines --flist $(HTILE_SRC_DIR)/h_tile.f -s _htile -e h_tile \
-		-e floo_pkg --exclude floo_pkg -D SYNTHESIS -o $(HTILE_PICKLE)
+		-e floo_pkg --exclude floo_pkg --exclude axi_mcast_xbar_unmuxed_intf -D SYNTHESIS -o $(HTILE_PICKLE)
 
 ###########
 # FlooNoC #
