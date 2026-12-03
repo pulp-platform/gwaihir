@@ -33,7 +33,8 @@ WAIVERS = [
 
 # Rule waivers scoped to a file or IP (bender checkout), rather than to the whole tile.
 # `pattern` is a regex matched against the full source path; an entry of the form
-# `/ip-[0-9a-f]+/` matches the `ip` checkout directory for any commit hash.
+# `/ip-[0-9a-f]+/` matches the `ip` checkout directory for any commit hash. An optional third
+# regex must match the message, for a file that holds many modules (the H tile pickle).
 TILE_FILE_WAIVERS = {
     'cheshire_tile': [
         # axi_in_req[6] is unconnected in this configuration: read but never set
@@ -123,6 +124,14 @@ TILE_FILE_WAIVERS = {
         ('STARC05-2.1.5.3', r'spatz_vfu\.sv'),
         # don't-care default `rdata_o = 'x` of the VRF read mux, only read when `rvalid_o` is set
         ('NoAssignX-ML', r'spatz_vrf\.sv'),
+        # datamover_top gives hwpe_ctrl_slave 8 cores, which index past the 4-bit cfg.id
+        ('SYNTH_5255', r'/hwpe-ctrl-[0-9a-f]+/rtl/deprecated/hwpe_ctrl_slave\.sv'),
+        # the SYNTH_5255 above leaves hwpe_ctrl_slave unsynthesized
+        ('ErrorAnalyzeBBox', r'/datamover-[0-9a-f]+/rtl/datamover_top\.sv'),
+        # reversed interface array slice into the symmetric load/store mux
+        ('W156', r'/datamover-[0-9a-f]+/rtl/datamover_streamer\.sv'),
+        # === in a localparam
+        ('W339a', r'/datamover-[0-9a-f]+/rtl/datamover_top\.sv'),
 
     ],
 
@@ -154,6 +163,24 @@ TILE_FILE_WAIVERS = {
         ('W224',              r'/axi_riscv_atomics-[0-9a-f]+/'),
         # clock signal used as a non-clock
         ('STARC05-1.4.3.4',   r'/tech_cells_generic-[0-9a-f]+/'),
+    ],
+
+    # The pickle repeats findings that are waived for its source files elsewhere. The message
+    # names the `_htile` module where Spyglass gives one.
+    'h_tile': [
+        ('SYNTH_12604', r'h_tile_pickle\.sv', r'^WORK_snitch_htile_'),
+        ('W123', r'h_tile_pickle\.sv', r"^Variable 'decoder_req_i\..*@spatz_decoder_htile'\]$"),
+        ('W123', r'h_tile_pickle\.sv', r"^Variable 'issue_req_i\..*@spatz_fpu_sequencer_htile'\]$"),
+        ('W123', r'h_tile_pickle\.sv', r"^Variable 'sb_id_i'.*@spatz_controller_htile'\]$"),
+        ('SYNTH_12605', r'h_tile_pickle\.sv', r'^spatz_vfu_htile '),
+        ('SYNTH_5064', r'h_tile_pickle\.sv', r'^WORK_fpnew_pace_fma_multi_htile_'),
+        # Spatz; the message has no module name
+        ('SYNTH_89', r'h_tile_pickle\.sv'),
+        ('NoAssignX-ML', r'h_tile_pickle\.sv', r"Initialization to 'x'"),
+        # the deprecated common_cells wrappers
+        ('SYNTH_5143', r'h_tile_pickle\.sv', r'^(WORK_)?(fifo_v3|lzc|addr_decode|stream_register)_htile'),
+        # the aligner of the 1088-bit Surya port has a mux with a 2048-bit input, above the limit
+        ('FLAT_504', r'h_tile_pickle\.sv', r"module 'WORK_konark_tcdm_aligner_htile_"),
     ],
 
     'ucie_tile': [
@@ -355,8 +382,11 @@ def main():
     for tile in [args.tile] if args.tile else TILE_FILE_WAIVERS:
         files = tile_files(tile, args.tiles_dir)
         in_tile = df.file.map(lambda f: str(Path(f).resolve()) in files).astype(bool)
-        for rule, pattern in TILE_FILE_WAIVERS.get(tile, []):
-            df = df[~(in_tile.reindex(df.index) & (df.rule == rule) & df.file.str.contains(pattern))]
+        for rule, pattern, *message in TILE_FILE_WAIVERS.get(tile, []):
+            hit = in_tile.reindex(df.index) & (df.rule == rule) & df.file.str.contains(pattern)
+            if message:
+                hit &= df.message.str.contains(message[0])
+            df = df[~hit]
         print(f'Apply file waivers of tile {tile}. {len(df)} messages remaining.')
 
     # Fail on remaining messages

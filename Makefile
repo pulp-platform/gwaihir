@@ -19,6 +19,7 @@ VERIBLE_FMT_ARGS ?= --flagfile .verilog_format --inplace --verbose
 PEAKRDL          ?= peakrdl
 MAKO_RENDER      ?= mako-render
 SG_SHELL         ?= sg_shell
+MORTY            ?= morty
 
 # Configuration files
 FLOO_CFG   ?= $(GW_ROOT)/cfg/gwaihir_noc.yml
@@ -79,7 +80,6 @@ UCIE_SLINK_NUM_LANES ?= 256
 UCIE_SLINK_EN_DDR    ?= 0
 
 HTILE_CLUSTER_RDL = $(GW_GEN_HW_DIR)/htile.rdl
-HTILE_RDL_PATCH   = $(GW_ROOT)/util/htile_rdl_patch.py
 UCIE_SLINK_RDL = $(SLINK_ROOT)/src/regs/slink_reg.rdl
 
 $(GW_GEN_DIR) $(GW_GEN_SW_DIR):
@@ -182,11 +182,13 @@ include $(SN_ROOT)/make/common.mk
 include $(SN_ROOT)/make/toolchain.mk
 include $(SN_ROOT)/make/rtl.mk
 
-$(SN_CFG): SN_NUM_CLUSTERS = $(call floo_query,endpoints.cluster.num)
-$(SN_CFG): SN_COLLECTIVE_WIDTH = $(call floo_query,protocols.wide_in.user_width.collective_op)
+# Render the cluster configuration named $(1) to $@
+sn_cfg_render = $(MAKO_RENDER) --var name=$(1) --var nr_clusters=$(call floo_query,endpoints.cluster.num) \
+	--var collective_width=$(call floo_query,protocols.wide_in.user_width.collective_op) \
+	--output-file $@ $(SN_CFG_TPL)
+
 $(SN_CFG): $(SN_CFG_TPL) $(FLOO_CFG) | $(GW_GEN_DIR)
-	$(MAKO_RENDER) --var nr_clusters=$(SN_NUM_CLUSTERS) --var collective_width=$(SN_COLLECTIVE_WIDTH) \
-		--output-file $@ $(SN_CFG_TPL)
+	$(call sn_cfg_render,snitch_cluster)
 
 .PHONY: sn-hw-clean sn-hw-all
 
@@ -199,15 +201,47 @@ sn-hw-clean:
 # H-tile #
 ##########
 
-$(HTILE_CLUSTER_RDL): $(SN_CLUSTER_RDL) $(HTILE_RDL_PATCH) | $(GW_GEN_HW_DIR)
-	cp $< $@
-	$(HTILE_RDL_PATCH) $@
+HTILE_CFG ?= $(GW_GEN_DIR)/htile_cluster.json
+
+$(HTILE_CFG): $(SN_CFG_TPL) $(FLOO_CFG) | $(GW_GEN_DIR)
+	$(call sn_cfg_render,htile)
+
+$(HTILE_CLUSTER_RDL): $(HTILE_CFG) $(SN_CLUSTER_GEN) $(SN_CLUSTER_GEN_SRC) $(SN_CLUSTER_RDL_TPL) | $(GW_GEN_HW_DIR)
+	$(SN_CLUSTER_GEN) -c $< -o $@ --template $(SN_CLUSTER_RDL_TPL)
 
 .PHONY: htile-hw-clean htile-hw-all
 
 htile-hw-all: $(HTILE_CLUSTER_RDL)
 htile-hw-clean:
-	rm -rf $(HTILE_CLUSTER_RDL)
+	rm -f $(HTILE_CFG) $(HTILE_CLUSTER_RDL)
+
+# The H tile RTL is a morty pickle of `h_tile` at HTILE_SRC_REV.
+HTILE_SRC_REV ?= 04c0188d8b9e5510fde386606aa85c35fef994cc
+HTILE_SRC_DIR ?= $(GW_GEN_DIR)/htile_src
+HTILE_PICKLE   = $(GW_ROOT)/hw/htile/h_tile_pickle.sv
+HTILE_BENDER   = bender --suppress W22 -d $(HTILE_SRC_DIR)
+
+# The file list drops the shared files and the overridden Snitch wrapper package, and adds back the
+# double-bandwidth VLSU like the lint file lists. Defines propagate across files as in one vlog call,
+# so the include guards keep file-level typedefs unique. SYNTHESIS drops only assertions, tracers
+# and debug signals. The sed adds the line continuation that snitch/typedef.svh misses: without it,
+# instr_rsp_t sits at file scope and clashes with the cluster tiles' copy in Spyglass. The pickle
+# leaves out axi_mcast_xbar_unmuxed_intf, which the axi sources hide from VCS.
+.PHONY: htile-pickle
+htile-pickle:
+	rm -rf $(HTILE_SRC_DIR) && mkdir -p $(HTILE_SRC_DIR)/.bender/git
+	git -C $(GW_ROOT) archive $(HTILE_SRC_REV) | tar -x -C $(HTILE_SRC_DIR)
+	ln -s $(BENDER_ROOT)/git/db $(HTILE_SRC_DIR)/.bender/git/db
+	$(HTILE_BENDER) checkout
+	$(MAKE) -C $(HTILE_SRC_DIR) gwaihir-hw-all CHS_MODELS_ALL=
+	sed -i 's/^\(  typedef `SNITCH_INSTR_REQ_STRUCT(__addr_width) instr_req_t;\)$$/\1 \\/' \
+		$$($(HTILE_BENDER) path snitch_cluster)/hw/snitch/include/snitch/typedef.svh
+	$(HTILE_BENDER) script flist-plus $(LINT_TARGS) --suppress E31 \
+		--top h_tile --broken keep | sed -e '/\/tech_cells_generic-/d' -e '/\/floo_gwaihir_noc_pkg\.sv$$/d' \
+		-e '/\/hw\/generated\/snitch_cluster_wrapper_pkg\.sv$$/d' -e '/^$$/d' \
+		-e 's|^\(.*/\)spatz_vlsu\.sv$$|&\n\1spatz_doublebw_vlsu.sv|' > $(HTILE_SRC_DIR)/h_tile.f
+	$(MORTY) --propagate_defines --flist $(HTILE_SRC_DIR)/h_tile.f -s _htile -e h_tile \
+		-e floo_pkg --exclude floo_pkg --exclude axi_mcast_xbar_unmuxed_intf -D SYNTHESIS -o $(HTILE_PICKLE)
 
 ###########
 # FlooNoC #
@@ -302,6 +336,9 @@ clean-pd:
 
 -include $(PD_DIR)/pd.mk
 -include $(LPDDR_DIR)/lpddr.mk
+
+# pd gives vopt access only to the unpickled fpnew_pace modules.
+VOPT_ARGS_CHIP += +acc+fpnew_pace_fma_multi_htile+fpnew_pace_partition_htile
 
 
 #########################
@@ -453,8 +490,9 @@ help:
 	@echo -e "${Green}floo-clean           ${Black}Clean FlooNoC RTL."
 	@echo -e "${Green}sn-hw-all            ${Black}Generate Snitch Cluster wrapper RTL."
 	@echo -e "${Green}sn-hw-clean          ${Black}Clean Snitch Cluster wrapper RTL."
-	@echo -e "${Green}htile-hw-all         ${Black}Generate H-tile RDL."
-	@echo -e "${Green}htile-hw-clean       ${Black}Clean H-tile RDL."
+	@echo -e "${Green}htile-hw-all         ${Black}Generate H-tile configuration and RDL."
+	@echo -e "${Green}htile-hw-clean       ${Black}Clean H-tile configuration and RDL."
+	@echo -e "${Green}htile-pickle         ${Black}Regenerate the H-tile morty pickle."
 	@echo -e "${Green}chs-hw-all           ${Black}Generate Cheshire RTL."
 	@echo -e "${Green}rdl-markdown         ${Black}Generate RDL Markdown documentation."
 	@echo -e "${Green}docs                 ${Black}Generate documentation sources."

@@ -29,7 +29,8 @@ VSIM_FLAGS_GUI   = -voptargs=+acc
 # `fpnew_pace_fma_multi` and `fpnew_pace_partition` keep full access to
 # avoid CI-only vsim-3043 unresolved-reference errors on unused struct
 # fields (ptag_in.user_tag, stage_tag_in/out[*].tag) that vopt removes.
-VSIM_FLAGS_BATCH = -voptargs='+acc+hpdcache_flush+fpnew_pace_fma_multi+fpnew_pace_partition'
+# The H tile pickle holds them as `*_htile`.
+VSIM_FLAGS_BATCH = -voptargs='+acc+hpdcache_flush+fpnew_pace_fma_multi+fpnew_pace_partition+fpnew_pace_fma_multi_htile+fpnew_pace_partition_htile'
 
 define add_vsim_flag
 ifdef $(1)
