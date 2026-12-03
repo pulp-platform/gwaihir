@@ -36,9 +36,9 @@
         dma_axi_req_fifo_depth: ${24 if name == "htile" else 64},
         dma_req_fifo_depth: 8,
         // Elaborates the iDMA compute path (DMOPC) in the inst64 frontend, not on the H tile
-        dma_enable_compute: ${"false" if name == "htile" else "true"},
+        dma_enable_compute: false,
         // Half duplex transpose: one tile bank, as big as the datamover's matrix; off on the H tile
-        dma_compute_transpose: ${"false" if name == "htile" else "true"},
+        dma_compute_transpose: false,
         dma_compute_transpose_full_duplex: false,
         // No MX quantization/dequantization engines (and their FP16 paths): only the transpose
         dma_compute_mxquant: false,
