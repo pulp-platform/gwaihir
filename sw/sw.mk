@@ -95,6 +95,8 @@ SN_TESTS_RISCV_CFLAGS   += -DDATAMOVER_BANDWIDTH=576 -DDATAMOVER_MISALIGNED_ACCE
 SN_TESTS_INCDIRS += $(HTILE_SW_DIR)/surya-mx/sw
 SN_TESTS_INCDIRS += $(HTILE_SW_DIR)/datamover/sw
 SN_TESTS_INCDIRS += $(GW_SNITCH_SW_DIR)/tests/data/surya_mx
+else
+SN_TESTS_INCDIRS += $(shell $(BENDER) path datamover)/sw
 endif
 
 $(GW_GEN_SW_DIR)/gw_noc_cfg.h: $(SN_RUNTIME_SRCDIR)/gw_noc_cfg.h.tpl $(FLOO_CFG)

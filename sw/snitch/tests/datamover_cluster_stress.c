@@ -9,12 +9,18 @@
 #include <stdint.h>
 
 #include "snrt.h"
+#include "gw_hwpe_subsystem_addrmap.h"
 
-#include "datamover/archi_datamover.h"
+#define GW_HWPE_BASE        GW_HWPE_BASE_ADDR(snrt_cluster())
+#define DATAMOVER_BASE_ADDR (GW_HWPE_BASE + GW_HWPE_DATAMOVER_OFFS)
+
 #include "datamover/datamover_utils.h"
-#include "datamover/hal_datamover.h"
+#include "datamover_hal.h"
 
 #include "data/datamover_data.h"
+
+#define GW_HWPE_WRITE(offs, value) \
+  (*(volatile uint32_t *)(GW_HWPE_BASE + (offs)) = (uint32_t)(value))
 
 uint8_t *local_in;
 uint8_t *local_out;
@@ -28,18 +34,6 @@ uint8_t *local_copy;
 uint8_t *dma_dst;
 uint32_t dm_bytes;
 volatile uint32_t *stop;
-
-static void datamover_job(uint8_t *in, uint8_t *out, uint32_t len, uint32_t mode) {
-  while (datamover_acquire_job() < 0);
-  datamover_in_set((unsigned int)in);
-  datamover_out_set((unsigned int)out);
-  datamover_len0_set(((len & 0xfff) << 12) | (len & 0xfff));
-  datamover_len1_set(len & 0xfff);
-  datamover_in_d0_stride_set(64);
-  datamover_out_d0_stride_set(64);
-  datamover_transp_mode_set(mode);
-  datamover_trigger_job();
-}
 
 int main() {
   if (snrt_cluster_idx() > 0) return 0;
@@ -82,22 +76,22 @@ int main() {
     }
     snrt_dma_wait_all();
   } else if (core_idx == 0) {
-    datamover_cg_enable();
-    datamover_mux_enable();
+    GW_HWPE_WRITE(GW_HWPE_CLK_EN_OFFS, GW_HWPE_CLK_EN_DATAMOVER);
+    GW_HWPE_WRITE(GW_HWPE_MUX_SEL_OFFS, GW_HWPE_MUX_SEL_DATAMOVER);
     datamover_soft_clear();
 
-    datamover_job(local_in, local_out, 64, DATAMOVER_TRANSP_8B);
-    datamover_job(local_out, local_out2, 32, DATAMOVER_TRANSP_16B);
-    datamover_job(local_out2, local_out3bis, 16, DATAMOVER_TRANSP_32B);
-    datamover_job(local_out3bis, local_out3, 16, DATAMOVER_TRANSP_NONE);
+    datamover_transpose(local_in, local_out, SIZE, SIZE, DATAMOVER_TRANSP_1ELEM);
+    datamover_transpose(local_out, local_out2, SIZE / 2, SIZE, DATAMOVER_TRANSP_2ELEM);
+    datamover_transpose(local_out2, local_out3bis, SIZE / 4, SIZE, DATAMOVER_TRANSP_4ELEM);
+    datamover_copy(local_out3bis, local_out3, SIZE / 4, SIZE);
     // Loads and stores overlap in a long copy. Source: local_in and local_out, which follow it.
-    datamover_job(local_in, local_copy, 128, DATAMOVER_TRANSP_NONE);
+    datamover_copy(local_in, local_copy, 2 * SIZE, SIZE);
 
     snrt_interrupt_enable(IRQ_M_ACC);
-    while (datamover_get_status() != 0) snrt_wfi();
-    datamover_evt_clear(1 << core_idx);
+    while (datamover_status() != 0) snrt_wfi();
+    GW_HWPE_WRITE(GW_HWPE_EVT_CLR_OFFS, 1 << core_idx);
     snrt_interrupt_disable(IRQ_M_ACC);
-    datamover_cg_disable();
+    GW_HWPE_WRITE(GW_HWPE_CLK_EN_OFFS, 0);
     *stop = 1;
   }
 

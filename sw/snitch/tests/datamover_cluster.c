@@ -5,12 +5,18 @@
 #include <stdint.h>
 
 #include "snrt.h"
+#include "gw_hwpe_subsystem_addrmap.h"
 
-#include "datamover/archi_datamover.h"
+#define GW_HWPE_BASE        GW_HWPE_BASE_ADDR(snrt_cluster())
+#define DATAMOVER_BASE_ADDR (GW_HWPE_BASE + GW_HWPE_DATAMOVER_OFFS)
+
 #include "datamover/datamover_utils.h"
-#include "datamover/hal_datamover.h"
+#include "datamover_hal.h"
 
 #include "data/datamover_data.h"
+
+#define GW_HWPE_WRITE(offs, value) \
+  (*(volatile uint32_t *)(GW_HWPE_BASE + (offs)) = (uint32_t)(value))
 
 uint8_t *local_in;
 uint8_t *local_out;
@@ -26,7 +32,6 @@ int main() {
   if (snrt_cluster_idx() > 0) return 0;
 
   uint32_t errors = 0;
-  int offload_id_tmp;
 
   uint32_t core_idx = snrt_global_core_idx();
 
@@ -54,86 +59,22 @@ int main() {
 
   if (core_idx == 0) {
     // Enable Datamover
-    datamover_cg_enable();
-    datamover_mux_enable();
+    GW_HWPE_WRITE(GW_HWPE_CLK_EN_OFFS, GW_HWPE_CLK_EN_DATAMOVER);
+    GW_HWPE_WRITE(GW_HWPE_MUX_SEL_OFFS, GW_HWPE_MUX_SEL_DATAMOVER);
 
     datamover_soft_clear();
 
     // First job: 8b transpose, 64x64 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_in);
-    datamover_out_set((unsigned int) local_out);
-    datamover_len0_set(
-      ((64 & 0x00000fff) << 12) | // in_d0_len
-      (64 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (64 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_8B);
-
-    // Start Datamover operation
-    datamover_trigger_job();
+    datamover_transpose(local_in, local_out, SIZE, SIZE, DATAMOVER_TRANSP_1ELEM);
 
     // Second job: 16b transpose, 32x32 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_out);
-    datamover_out_set((unsigned int) local_out2);
-    datamover_len0_set(
-      ((32 & 0x00000fff) << 12) | // in_d0_len
-      (32 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (32 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_16B);
-
-    // Start Datamover operation
-    datamover_trigger_job();
+    datamover_transpose(local_out, local_out2, SIZE / 2, SIZE, DATAMOVER_TRANSP_2ELEM);
 
     // Third job: 32b transpose, 16x16 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_out2);
-    datamover_out_set((unsigned int) local_out3bis);
-    datamover_len0_set(
-      ((16 & 0x00000fff) << 12) | // in_d0_len
-      (16 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (16 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_32B);
-
-    // Start Datamover operation
-    datamover_trigger_job();
+    datamover_transpose(local_out2, local_out3bis, SIZE / 4, SIZE, DATAMOVER_TRANSP_4ELEM);
 
     // Fourth job: no transpose, 16x16 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_out3bis);
-    datamover_out_set((unsigned int) local_out3);
-    datamover_len0_set(
-      ((16 & 0x00000fff) << 12) | // in_d0_len
-      (16 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (16 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_NONE);
-
-    // Start Datamover operation
-    datamover_trigger_job();
+    datamover_copy(local_out3bis, local_out3, SIZE / 4, SIZE);
 
   }
 
@@ -143,12 +84,12 @@ int main() {
 
     int status;
     snrt_interrupt_enable(IRQ_M_ACC);
-    while ((status = datamover_get_status()) != 0) snrt_wfi();
-    datamover_evt_clear(1 << core_idx);
+    while ((status = datamover_status()) != 0) snrt_wfi();
+    GW_HWPE_WRITE(GW_HWPE_EVT_CLR_OFFS, 1 << core_idx);
     snrt_interrupt_disable(IRQ_M_ACC);
 
     // Disable Datamover
-    datamover_cg_disable();
+    GW_HWPE_WRITE(GW_HWPE_CLK_EN_OFFS, 0);
 
     // Check computation is correct
     errors  = datamover_compare_int((uint64_t*)local_out,  (uint64_t*) local_gold,  SIZE*SIZE/8);
