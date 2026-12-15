@@ -1,160 +1,102 @@
-// Copyright 2023 ETH Zurich and University of Bologna.
+// Copyright 2023-2026 ETH Zurich and University of Bologna.
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
+//
+// Datamover HWPE on cluster 0. The test does these steps:
+//   1. The DM core copies the input and the golden outputs from L2 to the TCDM.
+//   2. Core 0 selects the datamover, enables its clock and starts four chained
+//      jobs on a 64 x 64 byte matrix: an 8-bit transpose, a 16-bit and a 32-bit
+//      transpose of the result, and a copy.
+//   3. Core 0 waits until the datamover is idle, clears the event and disables
+//      the clock. It returns the number of wrong 64-bit words.
 
 #include <stdint.h>
 
 #include "snrt.h"
+#include "gw_hwpe_subsystem_addrmap.h"
 
-#include "datamover/archi_datamover.h"
-#include "datamover/datamover_utils.h"
-#include "datamover/hal_datamover.h"
+#define GW_HWPE_BASE        GW_HWPE_BASE_ADDR(snrt_cluster())
+#define DATAMOVER_BASE_ADDR (GW_HWPE_BASE + GW_HWPE_DATAMOVER_OFFS)
+
+#include "datamover_hal.h"
 
 #include "data/datamover_data.h"
 
-uint8_t *local_in;
-uint8_t *local_out;
-uint8_t *local_out2;
-uint8_t *local_out3bis;
-uint8_t *local_out3;
-uint8_t *local_gold;
-uint8_t *local_gold2;
-uint8_t *local_gold3;
+static_assert(sizeof(datamover_regif_t) <= GW_HWPE_ACC_WINDOW,
+              "the datamover register file outgrew the subsystem window");
 
-int main() {
+#define GW_HWPE_WRITE(offs, value) \
+  (*(volatile uint32_t *)(GW_HWPE_BASE + (offs)) = (uint32_t)(value))
+
+#define IN_BYTES (SIZE * SIZE)
+
+static uint8_t *local_in;
+static uint8_t *local_out;
+static uint8_t *local_out2;
+static uint8_t *local_out3bis;
+static uint8_t *local_out3;
+static uint8_t *local_gold;
+static uint8_t *local_gold2;
+static uint8_t *local_gold3;
+
+// A 64-bit compare of two loads becomes vcpop.m on RV32, which Spatz does not implement.
+static int compare_words(const uint8_t *actual, const uint8_t *golden, uint32_t bytes) {
+  const uint32_t *a = (const uint32_t *)actual;
+  const uint32_t *g = (const uint32_t *)golden;
+  int errors = 0;
+  for (uint32_t i = 0; i < bytes / sizeof(uint64_t); i++) {
+    errors += (a[2 * i] != g[2 * i]) | (a[2 * i + 1] != g[2 * i + 1]);
+  }
+  return errors;
+}
+
+int main(void) {
+  const uint32_t core_idx = snrt_cluster_core_idx();
 
   if (snrt_cluster_idx() > 0) return 0;
 
-  uint32_t errors = 0;
-  int offload_id_tmp;
-
-  uint32_t core_idx = snrt_global_core_idx();
-
-  uint16_t in_size  = SIZE * SIZE * sizeof(uint8_t);
-  uint16_t out_size = SIZE * SIZE * sizeof(uint8_t);
-
-  // Allocate space in TCDM and copy inputs to TCDM
   if (snrt_is_dm_core()) {
-    local_in    = (uint8_t *) snrt_l1_alloc_cluster_local(in_size, 64);
-    local_out   = (uint8_t *) snrt_l1_alloc_cluster_local(out_size, 64);
-    local_gold  = (uint8_t *) snrt_l1_alloc_cluster_local(out_size, 64);
-    local_out2  = (uint8_t *) snrt_l1_alloc_cluster_local(in_size/2, 64);
-    local_gold2 = (uint8_t *) snrt_l1_alloc_cluster_local(in_size/2, 64);
-    local_out3  = (uint8_t *) snrt_l1_alloc_cluster_local(in_size/4, 64);
-    local_out3bis = (uint8_t *) snrt_l1_alloc_cluster_local(in_size/4, 64);
-    local_gold3 = (uint8_t *) snrt_l1_alloc_cluster_local(in_size/4, 64);
-    snrt_dma_start_1d(local_in, golden_in, in_size);
-    snrt_dma_start_1d(local_gold, golden_out, in_size);
-    snrt_dma_start_1d(local_gold2, golden_out2, in_size/2);
-    snrt_dma_start_1d(local_gold3, golden_out3, in_size/4);
+    local_in      = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES, 64);
+    local_out     = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES, 64);
+    local_gold    = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES, 64);
+    local_out2    = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES / 2, 64);
+    local_gold2   = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES / 2, 64);
+    local_out3    = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES / 4, 64);
+    local_out3bis = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES / 4, 64);
+    local_gold3   = (uint8_t *)snrt_l1_alloc_cluster_local(IN_BYTES / 4, 64);
+    snrt_dma_start_1d(local_in, golden_in, IN_BYTES);
+    snrt_dma_start_1d(local_gold, golden_out, IN_BYTES);
+    snrt_dma_start_1d(local_gold2, golden_out2, IN_BYTES / 2);
+    snrt_dma_start_1d(local_gold3, golden_out3, IN_BYTES / 4);
     snrt_dma_wait_all();
   }
-
   snrt_cluster_hw_barrier();
 
   if (core_idx == 0) {
-    // Enable Datamover
-    datamover_cg_enable();
-    datamover_mux_enable();
+    GW_HWPE_WRITE(GW_HWPE_MUX_SEL_OFFS, GW_HWPE_MUX_SEL_DATAMOVER);
+    GW_HWPE_WRITE(GW_HWPE_CLK_EN_OFFS, GW_HWPE_CLK_EN_DATAMOVER);
+    // The clock gate needs a few cycles before the register file answers.
+    for (volatile int k = 0; k < 5; k++);
 
     datamover_soft_clear();
 
-    // First job: 8b transpose, 64x64 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
+    // Each job reads the output of the job before it. The datamover runs the jobs in order.
+    datamover_transpose(local_in, local_out, SIZE, SIZE, DATAMOVER_TRANSP_1ELEM);
+    datamover_transpose(local_out, local_out2, SIZE / 2, SIZE, DATAMOVER_TRANSP_2ELEM);
+    datamover_transpose(local_out2, local_out3bis, SIZE / 4, SIZE, DATAMOVER_TRANSP_4ELEM);
+    datamover_copy(local_out3bis, local_out3, SIZE / 4, SIZE);
 
-    datamover_in_set((unsigned int) local_in);
-    datamover_out_set((unsigned int) local_out);
-    datamover_len0_set(
-      ((64 & 0x00000fff) << 12) | // in_d0_len
-      (64 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (64 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_8B);
+    datamover_wait();
 
-    // Start Datamover operation
-    datamover_trigger_job();
-
-    // Second job: 16b transpose, 32x32 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_out);
-    datamover_out_set((unsigned int) local_out2);
-    datamover_len0_set(
-      ((32 & 0x00000fff) << 12) | // in_d0_len
-      (32 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (32 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_16B);
-
-    // Start Datamover operation
-    datamover_trigger_job();
-
-    // Third job: 32b transpose, 16x16 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_out2);
-    datamover_out_set((unsigned int) local_out3bis);
-    datamover_len0_set(
-      ((16 & 0x00000fff) << 12) | // in_d0_len
-      (16 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (16 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_32B);
-
-    // Start Datamover operation
-    datamover_trigger_job();
-
-    // Fourth job: no transpose, 16x16 matrix
-    while( ( offload_id_tmp = datamover_acquire_job() ) < 0);
-
-    datamover_in_set((unsigned int) local_out3bis);
-    datamover_out_set((unsigned int) local_out3);
-    datamover_len0_set(
-      ((16 & 0x00000fff) << 12) | // in_d0_len
-      (16 & 0x00000fff)           // tot_len
-    );
-    datamover_len1_set(
-      (16 & 0x00000fff)           // out_d0_len
-    );
-    datamover_in_d0_stride_set(64);
-    datamover_out_d0_stride_set(64);
-    datamover_transp_mode_set(DATAMOVER_TRANSP_NONE);
-
-    // Start Datamover operation
-    datamover_trigger_job();
-
+    GW_HWPE_WRITE(GW_HWPE_EVT_CLR_OFFS, 1 << core_idx);
+    GW_HWPE_WRITE(GW_HWPE_CLK_EN_OFFS, 0);
   }
-
   snrt_cluster_hw_barrier();
 
-  if (core_idx == 0) {
+  if (core_idx != 0) return 0;
 
-    int status;
-    snrt_interrupt_enable(IRQ_M_ACC);
-    while ((status = datamover_get_status()) != 0) snrt_wfi();
-    datamover_evt_clear(1 << core_idx);
-    snrt_interrupt_disable(IRQ_M_ACC);
-
-    // Disable Datamover
-    datamover_cg_disable();
-
-    // Check computation is correct
-    errors  = datamover_compare_int((uint64_t*)local_out,  (uint64_t*) local_gold,  SIZE*SIZE/8);
-    errors += datamover_compare_int((uint64_t*)local_out2, (uint64_t*) local_gold2, SIZE*SIZE/16);
-    errors += datamover_compare_int((uint64_t*)local_out3, (uint64_t*) local_gold3, SIZE*SIZE/32);
-  }
-
+  int errors = compare_words(local_out, local_gold, IN_BYTES);
+  errors += compare_words(local_out2, local_gold2, IN_BYTES / 2);
+  errors += compare_words(local_out3, local_gold3, IN_BYTES / 4);
   return errors;
 }

@@ -60,7 +60,7 @@ SN_APPS += $(GW_SNITCH_SW_DIR)/apps/spatz-fgemv
 # Spatz PACE kernels
 SN_APPS += $(GW_SNITCH_SW_DIR)/apps/spatz_pace_loop
 
-SN_TESTS = $(filter-out %/surya_mx.c %/datamover.c,$(wildcard $(GW_SNITCH_SW_DIR)/tests/*.c))
+SN_TESTS = $(filter-out %/surya_mx.c %/datamover.c %/datamover_stress.c,$(wildcard $(GW_SNITCH_SW_DIR)/tests/*.c))
 
 ############
 ## H tile ##
@@ -81,6 +81,7 @@ ifdef GW_HTILE_RUNTIME
 SN_BUILD_TESTS           = OFF
 SN_TESTS                 = $(SN_ROOT)/sw/tests/src/simple.c $(GW_SNITCH_SW_DIR)/tests/surya_mx.c
 SN_TESTS                += $(GW_SNITCH_SW_DIR)/tests/datamover.c
+SN_TESTS                += $(GW_SNITCH_SW_DIR)/tests/datamover_stress.c
 SN_RUNTIME_BUILDDIR     := $(SN_RUNTIME_BUILDDIR)/htile
 SN_TESTS_BUILDDIR       := $(SN_TESTS_BUILDDIR)/htile
 SN_RUNTIME_RISCV_CFLAGS += -DGW_HTILE_RUNTIME
@@ -95,6 +96,8 @@ SN_TESTS_RISCV_CFLAGS   += -DDATAMOVER_BANDWIDTH=576 -DDATAMOVER_MISALIGNED_ACCE
 SN_TESTS_INCDIRS += $(HTILE_SW_DIR)/surya-mx/sw
 SN_TESTS_INCDIRS += $(HTILE_SW_DIR)/datamover/sw
 SN_TESTS_INCDIRS += $(GW_SNITCH_SW_DIR)/tests/data/surya_mx
+else
+SN_TESTS_INCDIRS += $(shell $(BENDER) path datamover)/sw
 endif
 
 $(GW_GEN_SW_DIR)/gw_noc_cfg.h: $(SN_RUNTIME_SRCDIR)/gw_noc_cfg.h.tpl $(FLOO_CFG)
