@@ -23,6 +23,7 @@ GW_INCDIR = $(GW_SW_DIR)/include
 -include $(PCIE_DIR)/sw/sw.mk
 -include $(LPDDR_DIR)/sw/sw.mk
 -include $(UCIE_DIR)/sw/sw.mk
+-include $(PLL_DIR)/sw/sw.mk
 
 ####################
 ## Snitch Cluster ##
