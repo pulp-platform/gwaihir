@@ -8,6 +8,9 @@
 // distinct pattern through the ucie0 alias window and reading it back
 // through the canonical address in each mode.
 
+#define UCIE_PCS_SKIP_TRACK
+#define UCIE_PCS_LOOPBACK2
+
 #include <stdint.h>
 #include "params.h"
 #include "util.h"
@@ -17,6 +20,7 @@
 
 #define TRANSFER_DATA_FULL_BW 0xdeadbeef
 #define TRANSFER_DATA_HALF_BW 0xcafef00d
+#define UCIE_LB2_OFFSET 0x80000u
 
 int main() {
 
@@ -31,10 +35,15 @@ int main() {
                          (uintptr_t)&gwaihir_addrmap_64b.ucie1_ucie_cfg))
     return 1;
 
+#ifdef GW_UCIE_CLOSED_PCS
+  volatile uint32_t *alias_wr = (volatile uint32_t *)((uintptr_t)&gwaihir_addrmap_64b.ucie0.l2_spm_0 + UCIE_LB2_OFFSET);
+  volatile uint32_t *local_rd = (volatile uint32_t *)((uintptr_t)&gwaihir_addrmap_64b.l2_spm_0 + UCIE_LB2_OFFSET);
+#else
   // Write to chiplet1's L2 through the ucie0 alias window (routed via UCIe).
   volatile uint32_t *alias_wr = (volatile uint32_t *)&gwaihir_addrmap_64b.ucie0.l2_spm_0;
   // Read back through the canonical address (routed via the local NoC).
   volatile uint32_t *local_rd = (volatile uint32_t *)&gwaihir_addrmap_64b.l2_spm_2;
+#endif
 
   // Full bandwidth (reset default on both tiles): no explicit mode switch needed.
   if ((ucie_cfg0->phy_mode.f.half_bw_en != 0) || (ucie_cfg1->phy_mode.f.half_bw_en != 0)) return 1;

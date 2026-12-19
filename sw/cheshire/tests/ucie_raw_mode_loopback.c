@@ -12,6 +12,9 @@
 // calibration mechanism, decoupled from and independent of AXI, used to
 // prove the serial link itself works before trusting AXI traffic over it.
 
+#define UCIE_PCS_SKIP_TRACK
+#define UCIE_PCS_LOOPBACK2
+
 #include <stdint.h>
 
 #include "params.h"
@@ -64,6 +67,11 @@ int main() {
 
   slink_regs_t *ucie0_slink = &gwaihir_addrmap_64b.ucie0_axi_serial_cfg;
   slink_regs_t *ucie1_slink = &gwaihir_addrmap_64b.ucie1_axi_serial_cfg;
+#ifdef GW_UCIE_CLOSED_PCS
+  slink_regs_t *rx_slink = ucie0_slink;
+#else
+  slink_regs_t *rx_slink = ucie1_slink;
+#endif
 
   // Enable clk/rst for ucie tiles
   volatile gw_ucie_tile_regs_t *ucie_cfg0 = (volatile gw_ucie_tile_regs_t *)(uintptr_t)&gwaihir_addrmap_64b.ucie0_tile_cfg;
@@ -81,7 +89,7 @@ int main() {
   }
   tx_sample[PATTERN_MARKER_IDX] = PATTERN_MARKER;
 
-  slink_raw_configure_rx(ucie1_slink);
+  slink_raw_configure_rx(rx_slink);
   slink_raw_configure_tx(ucie0_slink);
 
   for (uint32_t i = 0; i < RAW_WORDS_PER_SAMPLE; i++) {
@@ -90,7 +98,7 @@ int main() {
   ucie0_slink->raw_mode_push.w = 1;
   ucie0_slink->raw_mode_out_en.w = 1;
   // RX: wait for a valid read data
-  if (slink_raw_wait_rx_valid(ucie1_slink)) {
+  if (slink_raw_wait_rx_valid(rx_slink)) {
     slink_raw_disable(ucie0_slink);
     slink_raw_disable(ucie1_slink);
     return 2;
@@ -98,9 +106,9 @@ int main() {
 
   // Pop word by word from the RAW data in register
   for (uint32_t i = 0; i < RAW_WORDS_PER_SAMPLE; i++) {
-    rx_sample[i] = ucie1_slink->raw_mode_in_data[i].w;
+    rx_sample[i] = rx_slink->raw_mode_in_data[i].w;
   }
-  ucie1_slink->raw_mode_pop.w = 1;
+  rx_slink->raw_mode_pop.w = 1;
 
   slink_raw_disable(ucie0_slink);
   slink_raw_disable(ucie1_slink);
